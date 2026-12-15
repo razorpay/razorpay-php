@@ -11,8 +11,9 @@ final class Dpop
 {
     // [profile decision] constants, one place each.
     const TYP = 'dpop+jwt';
-    const ALLOWED_ALGS = array('ES256', 'RS256');
-    const DEFAULT_ALG = 'RS256'; // slice decision D4
+    // RS256 is the only proof algorithm (decision D4): every verifier refuses any other alg.
+    const ALLOWED_ALGS = array('RS256');
+    const DEFAULT_ALG = 'RS256';
     const JTI_BYTES = 16;
 
     // Same bytes as JavaScript's JSON.stringify for these values.

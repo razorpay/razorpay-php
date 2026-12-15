@@ -125,17 +125,17 @@ class KeylessEndToEndTest extends TestCase
         $this->assertNotSame($log[1]['proof_claims']['jti'], $log[2]['proof_claims']['jti']);
     }
 
-    public function testContentHashesAndEs256()
+    public function testContentHashesRs256()
     {
         $this->config(array('content_hashes' => true));
-        $api = $this->api(array('contentHashes' => true, 'algorithm' => 'ES256'));
+        $api = $this->api(array('contentHashes' => true));
         $api->order->all(array('count' => 10, 'skip' => 0));
         $api->order->create(array('amount' => 100, 'currency' => 'INR'));
         $log = $this->log();
         $this->assertCount(3, $log);
         foreach (array(1, 2) as $i) {
             $this->assertSame(array('ok' => true), $log[$i]['verdict']);
-            $this->assertSame('ES256', $log[$i]['proof_alg']);
+            $this->assertSame('RS256', $log[$i]['proof_alg']);
             $this->assertSame(Dpop::hashB64url($log[$i]['body']), $log[$i]['proof_claims']['rzp_bh']);
             $this->assertSame(Dpop::hashB64url(Dpop::rawQuery($log[$i]['url'])), $log[$i]['proof_claims']['rzp_qh']);
         }
@@ -227,7 +227,7 @@ class KeylessEndToEndTest extends TestCase
             $this->assertSame(503, $e->getHttpStatusCode());
             $this->assertSame('SERVER_ERROR', $e->getCode());
             $this->assertTrue($e->isRetryable());
-            $this->assertStringContainsString('Idempotency-Key', $e->getDescription());
+            $this->assertSame('The service is temporarily unavailable', $e->getDescription());
         }
         $posts = array_filter($this->log(), function ($e) {
             return $e['method'] === 'POST' && $e['path'] !== '/v3/token';

@@ -96,7 +96,7 @@ class CredentialProvider
         $this->exchangeUrl = !empty($opts['exchangeUrl']) ? $opts['exchangeUrl'] : self::DEFAULT_EXCHANGE_URL;
         $this->algorithm = !empty($opts['algorithm']) ? $opts['algorithm'] : Dpop::DEFAULT_ALG;
         if (!in_array($this->algorithm, Dpop::ALLOWED_ALGS, true)) {
-            throw new \InvalidArgumentException("algorithm must be 'RS256' or 'ES256'");
+            throw new \InvalidArgumentException("algorithm must be 'RS256': Razorpay accepts RS256 DPoP proofs only");
         }
         $this->contentHashes = isset($opts['contentHashes']) && $opts['contentHashes'] === true;
         $this->tokenSource = $opts['tokenSource'];

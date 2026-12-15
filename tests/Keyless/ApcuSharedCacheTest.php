@@ -183,15 +183,14 @@ class ApcuSharedCacheTest extends TestCase
             array('mode' => 'live'),
             array('accountId' => 'acc_X1'),
             array('scopes' => array('payments_read')),
-            array('algorithm' => 'ES256'),
         );
         foreach ($variants as $over) {
             $c = $this->worker($over)->getCredential();
             $this->assertNotSame($base['accessToken'], $c['accessToken'], json_encode($over));
             $this->assertNotSame($base['jkt'], $c['jkt'], json_encode($over));
         }
-        $this->assertSame(6, $this->exchanges);
-        $this->assertCount(6, self::entryKeys());
+        $this->assertSame(5, $this->exchanges);
+        $this->assertCount(5, self::entryKeys());
     }
 
     public function testSingleFlightRenewalAcrossWorkers()

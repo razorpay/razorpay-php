@@ -15,6 +15,8 @@ final class ReferenceVerifier
     const JTI_TTL_S = 120;
     const WRITE_METHODS = array('POST', 'PUT', 'PATCH', 'DELETE');
     const RSA_MIN_BITS = 2048;
+    // RS256 only (D4), as reference.mjs
+    const ALLOWED_ALGS = array('RS256');
     const PRIVATE_MEMBERS = array('d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k');
     const REASONS = array(
         1 => 'dpop_malformed',
@@ -106,17 +108,7 @@ final class ReferenceVerifier
             }
         }
         $kty = isset($jwk->kty) ? $jwk->kty : null;
-        if ($alg === 'ES256') {
-            if ($kty !== 'EC' || !isset($jwk->crv) || $jwk->crv !== 'P-256') {
-                return null;
-            }
-            $x = self::b64urlDecodeStrict(isset($jwk->x) ? $jwk->x : null);
-            $y = self::b64urlDecodeStrict(isset($jwk->y) ? $jwk->y : null);
-            if ($x === null || $y === null || strlen($x) !== 32 || strlen($y) !== 32) {
-                return null;
-            }
-            $spki = hex2bin('3059301306072a8648ce3d020106082a8648ce3d030107034200') . "\x04" . $x . $y;
-        } elseif ($alg === 'RS256') {
+        if ($alg === 'RS256') {
             if ($kty !== 'RSA' || !isset($jwk->e) || $jwk->e !== 'AQAB') {
                 return null;
             }
@@ -168,7 +160,7 @@ final class ReferenceVerifier
         if (!isset($header->typ) || $header->typ !== Dpop::TYP) {
             return self::fail(1);
         }
-        if (!isset($header->alg) || !in_array($header->alg, Dpop::ALLOWED_ALGS, true)) {
+        if (!isset($header->alg) || !in_array($header->alg, self::ALLOWED_ALGS, true)) {
             return self::fail(1);
         }
         $key = self::importJwkFor($header->alg, isset($header->jwk) ? $header->jwk : null);
@@ -192,11 +184,7 @@ final class ReferenceVerifier
 
         // 2. signature over the bytes as received
         $input = $parts[0] . '.' . $parts[1];
-        if ($header->alg === 'ES256') {
-            $ok = strlen($sig) === 64 && openssl_verify($input, self::rawToDer($sig), $key, OPENSSL_ALGO_SHA256) === 1;
-        } else {
-            $ok = openssl_verify($input, $sig, $key, OPENSSL_ALGO_SHA256) === 1;
-        }
+        $ok = openssl_verify($input, $sig, $key, OPENSSL_ALGO_SHA256) === 1;
         if (!$ok) {
             return self::fail(2);
         }

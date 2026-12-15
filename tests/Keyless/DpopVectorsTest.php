@@ -5,6 +5,7 @@ namespace Razorpay\Tests\Keyless;
 use PHPUnit\Framework\TestCase;
 use Razorpay\Api\Keyless\Dpop;
 use Razorpay\Api\Keyless\SenderKey;
+use Razorpay\Tests\Keyless\Support\Es256TestKey;
 use Razorpay\Tests\Keyless\Support\ReferenceVerifier;
 
 /**
@@ -25,7 +26,8 @@ class DpopVectorsTest extends TestCase
         self::$inputs = json_decode(file_get_contents($dir . 'inputs.json'), true);
         self::$expected = json_decode(file_get_contents($dir . 'expected.json'), true);
         self::$keys = array(
-            'ES256' => array(new SenderKey('ES256'), new SenderKey('ES256')),
+            // ES256 is not an SDK algorithm (D4): test-only keys sign the proofs verifiers must refuse
+            'ES256' => array(new Es256TestKey(), new Es256TestKey()),
             'RS256' => array(new SenderKey('RS256'), new SenderKey('RS256')),
         );
     }
@@ -192,7 +194,7 @@ class DpopVectorsTest extends TestCase
         $inputs = json_decode(file_get_contents(__DIR__ . '/fixtures/dpop/inputs.json'), true);
         $out = array();
         foreach ($inputs['verdict']['cases'] as $c) {
-            foreach (isset($c['algs']) ? $c['algs'] : array('ES256', 'RS256') as $alg) {
+            foreach (isset($c['algs']) ? $c['algs'] : $inputs['verdict']['algs'] as $alg) {
                 $out["$alg/{$c['name']}"] = array($c, $alg);
             }
         }
@@ -241,7 +243,7 @@ class DpopVectorsTest extends TestCase
     public function testSdkProofDefaultOffContentHashes()
     {
         $V = self::$inputs['verdict'];
-        foreach (array('RS256', 'ES256') as $alg) {
+        foreach (array('RS256') as $alg) {
             $key = self::$keys[$alg][0];
             $at = 'opaque-access-token-for-tests';
             $proof = Dpop::createProof(array('key' => $key, 'method' => 'post', 'url' => 'https://api.razorpay.com/v1/orders', 'iat' => $V['now'], 'accessToken' => $at, 'body' => '{}'));
@@ -258,7 +260,7 @@ class DpopVectorsTest extends TestCase
     public function testSdkProofWithContentHashes()
     {
         $V = self::$inputs['verdict'];
-        foreach (array('RS256', 'ES256') as $alg) {
+        foreach (array('RS256') as $alg) {
             $key = self::$keys[$alg][0];
             $r = $V['post_request'];
             $url = 'https://API.razorpay.com:443/v1/orders?expand[]=payments';
@@ -274,13 +276,26 @@ class DpopVectorsTest extends TestCase
         }
     }
 
+    public function testSenderKeyIsRs256Only()
+    {
+        foreach (array('ES256', 'HS256', 'none') as $alg) {
+            try {
+                new SenderKey($alg);
+                $this->fail("$alg accepted");
+            } catch (\InvalidArgumentException $e) {
+                $this->assertStringContainsString('only RS256', $e->getMessage());
+            }
+        }
+        $this->assertSame(array('RS256'), Dpop::ALLOWED_ALGS);
+    }
+
     public function testSenderKeyNeverExposesPrivateKey()
     {
         $key = self::$keys['RS256'][0];
         $this->assertSame(array('alg' => 'RS256', 'jkt' => $key->getThumbprint()), json_decode(json_encode($key), true));
         $this->assertStringNotContainsString('PRIVATE', print_r($key, true));
         $this->assertSame(array('e', 'kty', 'n'), array_keys($key->getPublicJwk()));
-        $this->assertSame(64, strlen(self::$keys['ES256'][0]->sign('x')));
+        $this->assertSame(256, strlen($key->sign('x')));
         $this->expectException(\LogicException::class);
         serialize($key);
     }

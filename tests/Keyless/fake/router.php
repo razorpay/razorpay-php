@@ -65,7 +65,7 @@ if ($path === '/v3/token') {
         && $form['client_assertion'] === 'aws.' . Dpop::b64url($jkt) . '.sig'; // AWS tag rzp_jkt binds the assertion to the key
     if (!$okForm) {
         respond(401, array('error' => 'invalid_client', 'error_description' => 'Client authentication failed.'), $now,
-            array('WWW-Authenticate: DPoP error="invalid_client", algs="RS256 ES256"'));
+            array('WWW-Authenticate: DPoP error="invalid_client", algs="RS256"'));
     }
     $st['n']++;
     $token = Dpop::b64url('{"alg":"none"}') . '.' . Dpop::b64url(json_encode(array(
@@ -90,15 +90,15 @@ function edge_refusal($status, $reason, $description, $now)
 {
     respond($status, array('error' => array('code' => 'BAD_REQUEST_ERROR', 'description' => $description,
         'source' => 'NA', 'step' => 'NA', 'reason' => $reason, 'metadata' => new stdClass())), $now,
-        array('WWW-Authenticate: DPoP algs="ES256 RS256"'));
+        array('WWW-Authenticate: DPoP algs="RS256"'));
 }
 if (!empty($cfg['edge_refusal'])) {
     edge_refusal($cfg['edge_refusal'][0], $cfg['edge_refusal'][1], $cfg['edge_refusal'][2], $now);
 }
 if ($method === 'POST' && !empty($cfg['edge_replay_store_down'])) {
     respond(503, array('error' => array('code' => 'SERVER_ERROR',
-        'description' => 'The service is temporarily unavailable. Retry with an Idempotency-Key header.')), $now,
-        array('WWW-Authenticate: DPoP algs="ES256 RS256"'));
+        'description' => 'The service is temporarily unavailable')), $now,
+        array('WWW-Authenticate: DPoP algs="RS256"'));
 }
 $seen = $st['seen'];
 $v = ReferenceVerifier::verify(array('method' => $method, 'url' => $url, 'body' => $body), $proof, array(

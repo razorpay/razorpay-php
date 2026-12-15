@@ -18,7 +18,7 @@ use Razorpay\Api\Keyless\Signer;
  */
 class ContractTest extends TestCase
 {
-    const EDGE_WWW = 'DPoP algs="ES256 RS256"';
+    const EDGE_WWW = 'DPoP algs="RS256"';
 
     /** auth-service ExchangeError: error => [status, error_description]. */
     const EXCHANGE_ERRORS = array(
@@ -95,7 +95,7 @@ class ContractTest extends TestCase
         list($status, $desc) = self::EXCHANGE_ERRORS[$error];
         $headers = array('cache-control' => 'no-store', 'pragma' => 'no-cache');
         if ($status === 401) {
-            $headers['www-authenticate'] = 'DPoP error="' . $error . '", algs="RS256 ES256"';
+            $headers['www-authenticate'] = 'DPoP error="' . $error . '", algs="RS256"';
         }
         return array('status' => $status, 'headers' => $headers,
             'body' => json_encode(array('error' => $error, 'error_description' => $desc)));
@@ -203,9 +203,8 @@ class ContractTest extends TestCase
 
     public function testEdge503Bodies()
     {
-        // access.lua: replay store down on a write without Idempotency-Key, and client record unreadable
+        // access.lua: replay store down on a write (any write, Idempotency-Key or not), and client record unreadable
         foreach (array(
-            'The service is temporarily unavailable. Retry with an Idempotency-Key header.',
             'The service is temporarily unavailable',
         ) as $desc) {
             $body = json_encode(array('error' => array('code' => 'SERVER_ERROR', 'description' => $desc)));

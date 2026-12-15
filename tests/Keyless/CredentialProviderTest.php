@@ -132,11 +132,19 @@ class CredentialProviderTest extends TestCase
         $this->assertSame($c['key']->getThumbprint(), $call['jkt']);
     }
 
-    public function testEs256Option()
+    public function testOnlyRs256IsAccepted()
     {
-        $c = $this->provider(array('algorithm' => 'ES256'))->getCredential();
-        $this->assertSame('ES256', $c['key']->getAlg());
+        $c = $this->provider(array('algorithm' => 'RS256'))->getCredential();
+        $this->assertSame('RS256', $c['key']->getAlg());
         $this->assertSame(array('ok' => true), $this->calls[0]['verdict']);
+        foreach (array('ES256', 'HS256', 'none') as $alg) {
+            try {
+                $this->provider(array('algorithm' => $alg));
+                $this->fail("$alg accepted");
+            } catch (\InvalidArgumentException $e) {
+                $this->assertStringContainsString('RS256', $e->getMessage());
+            }
+        }
     }
 
     public function testCacheIsolationPerClientModeMerchantScopes()

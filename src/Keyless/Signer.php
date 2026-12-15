@@ -101,9 +101,9 @@ final class Signer
      * else (ordinary API errors keep their usual exception classes).
      *  - 401 / 403 with a DPoP reason in error.reason.
      *  - 5xx answered by the DPoP check itself (WWW-Authenticate: DPoP ...), e.g.
-     *    503 when the replay store is down and a write has no Idempotency-Key, or
-     *    the client record is unreadable. Retryable, but never retried here: a
-     *    write is only safe to repeat with an Idempotency-Key.
+     *    503 when the replay store is down (every write is refused, Idempotency-Key
+     *    or not) or the client record is unreadable. Retryable, but never retried
+     *    here: the write was not executed; the caller decides when to repeat it.
      *
      * @return KeylessError|null
      */

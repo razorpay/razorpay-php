@@ -47,7 +47,7 @@ class Api
      * Options: clientId, mode ('test' | 'live'), scopes, source ('aws' or a
      * callable returning the assertion), awsRegion, awsStsClient and
      * awsGetWebIdentityToken (overrides for source 'aws'), accountId,
-     * algorithm ('RS256' default | 'ES256'), contentHashes (bool, default false),
+     * algorithm ('RS256', the only one accepted), contentHashes (bool, default false),
      * apcu (bool, default on when available), logger (PSR-3), warnWithoutApcu,
      * cache (PSR-16, token only), apiUrl, exchangeUrl, timeout.
      * DPoP refusals by the gateway throw Errors\KeylessError (see getReason()).

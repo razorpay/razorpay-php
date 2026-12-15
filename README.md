@@ -65,7 +65,7 @@ The resources can be accessed via the `$api` object. All the methods invocations
 No key secret: the SDK gets a short-lived AWS identity token, exchanges it at
 `POST https://auth.razorpay.com/v3/token` for a 5-15 minute DPoP-bound credential,
 renews it at about two-thirds of its lifetime, and signs each request with a sender
-key that lives only in memory (RS256 by default). Key material is never written to
+key that lives only in memory (RS256, the only DPoP algorithm Razorpay accepts; generating the RSA-2048 key takes tens of ms, signing each request about 1 ms). Key material is never written to
 disk and never logged.
 
 ```bash
@@ -95,7 +95,7 @@ saying so. Overrides: `awsStsClient` (your own `StsClient`) or `awsGetWebIdentit
 that receives those parameters and returns the token or the STS result). `source` may also be a
 callable returning the assertion.
 
-Other options: `algorithm => 'ES256'`, `contentHashes => true` (adds `rzp_bh` / `rzp_qh` body and query
+Other options: `contentHashes => true` (adds `rzp_bh` / `rzp_qh` body and query
 hashes to each proof), `timeout`, `logger` (PSR-3), `apcu => false`, `cache` (PSR-16, see below).
 `accountId` is sent as `account_id`, which the exchange does not accept yet (`invalid_request`); leave
 it unset for now.
@@ -179,7 +179,7 @@ server's clock (`Date` header); nothing else is retried, so a write is never rep
 | `identity_suspended` | 401 | The workload identity is not active (suspended, or not yet enabled). Contact Razorpay. |
 | `ip_not_allowed` | 401 | The caller IP is outside the identity's allowed ranges (egress NAT changed?). |
 | `scope_not_allowed` | 403 | This API is not available to keyless credentials yet. |
-| `temporarily_unavailable` (`SERVER_ERROR`) | 503 | Gateway check unavailable. Safe to retry reads; retry writes with an `Idempotency-Key` header. |
+| `temporarily_unavailable` (`SERVER_ERROR`) | 503 | Gateway check unavailable. Every write is refused (it was not executed), with or without an `Idempotency-Key`; reads continue. Retry once the service recovers. |
 | `KEYLESS_TOKEN_SOURCE` (code) | | STS call failed; `getReason()` is the AWS error code (e.g. `AccessDenied`). |
 
 `new Api($key, $secret)` behaves as before.

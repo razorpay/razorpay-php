@@ -1,9 +1,9 @@
 Copied byte-identical from ~/keyless-pip/spec/dpop/ (shared DPoP vectors, spec/dpop-profile.md).
-Copied: 2026-12-14. Do not edit here; re-copy and re-run tests when the source changes.
+Copied: 2026-12-15 (RS256 is the only proof algorithm; two ES256 refusal cases). Do not edit here; re-copy and re-run tests when the source changes.
 reference.mjs is kept for reading only; tests/Keyless/Support/ReferenceVerifier.php is its PHP port
-(verifyProof, contentHashes option default false).
+(verifyProof, RS256 only, contentHashes option default false).
 
 sha256:
-fa7b7ff1d54b5034ac1b4906d83f9b2f126bfbead5852df2021658799e480c01  inputs.json
-7983087ab76cef0de5972386cc52af2c871dadff9168eca4cc2875f52d56f555  expected.json
-5c8aa1fba880ec734d30cd7b09c94e8411e13536b8a7fa0ac1bc7bce76366d66  reference.mjs
+5c29db44e06b98ee955e9fc2639e464ab7245fcb24282898f241fd23d1414f72  inputs.json
+c68382dc2ee6c0359a608d8bdc0be7ad8d63116b2790175cab4fa76d91d6699f  expected.json
+05426ec85b25663e43ef9b5d27a0bb98a7f7aa38e8bca5df6b4c73e96bf2d8b3  reference.mjs
