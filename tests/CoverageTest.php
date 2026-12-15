@@ -289,4 +289,27 @@ class CoverageTest extends TestCase
       $utility->testPaymentLinkVerification();
       $utility->testSubscriptionVerification();
     }
+
+    /**
+     * @covers \Razorpay\Api\Utility::verifySignature
+     * @covers \Razorpay\Api\Errors\SignatureVerificationError
+     */
+    public function testSignatureVerificationFailsClosedOnEmptySecret()
+    {
+      $utility = new UtilityTest('testVerifySignatureRejectsEmptySecret');
+      $utility->setup();
+
+      foreach (array('', null, 0, array()) as $secret)
+      {
+        try
+        {
+          $utility->testVerifySignatureRejectsEmptySecret($secret);
+          $this->fail('Verification passed with an empty secret: ' . var_export($secret, true));
+        }
+        catch (\Razorpay\Api\Errors\SignatureVerificationError $e)
+        {
+          $this->addToAssertionCount(1);
+        }
+      }
+    }
 }

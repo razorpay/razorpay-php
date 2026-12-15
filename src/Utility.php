@@ -52,6 +52,16 @@ class Utility
 
     public function verifySignature($payload, $actualSignature, $secret)
     {
+        // Fail closed. A null or empty secret contributes no secret material,
+        // so hash_hmac() below would happily produce a signature that anyone
+        // who can reconstruct the payload can also reproduce.
+        // Note: not empty(), which would reject a secret of "0".
+        if ((is_string($secret) === false) || ($secret === ''))
+        {
+            throw new Errors\SignatureVerificationError(
+                'Secret must be a non-empty string to verify a signature.');
+        }
+
         $expectedSignature = hash_hmac(self::SHA256, $payload, $secret);
 
         // Use lang's built-in hash_equals if exists to mitigate timing attacks
