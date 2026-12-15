@@ -312,4 +312,51 @@ class CoverageTest extends TestCase
         }
       }
     }
+
+    /**
+     * @covers \Razorpay\Api\Entity::setFile
+     * @covers \Razorpay\Api\Errors\BadRequestError
+     */
+    public function testSetFileCoverage()
+    {
+      $setFile = new SetFileTest();
+      $setFile->setup();
+
+      foreach (SetFileTest::streamWrapperPathProvider() as $case)
+      {
+        try
+        {
+          $setFile->testSetFileRejectsStreamWrapperPaths($case[0]);
+          $this->fail('setFile accepted a stream wrapper: ' . $case[0]);
+        }
+        catch (\Razorpay\Api\Errors\BadRequestError $e)
+        {
+          $this->addToAssertionCount(1);
+        }
+      }
+
+      try
+      {
+        $setFile->testSetFileRejectsNonexistentPath();
+        $this->fail('setFile accepted a nonexistent path');
+      }
+      catch (\Razorpay\Api\Errors\BadRequestError $e)
+      {
+        $this->addToAssertionCount(1);
+      }
+
+      try
+      {
+        $setFile->testSetFileRejectsDirectory();
+        $this->fail('setFile accepted a directory');
+      }
+      catch (\Razorpay\Api\Errors\BadRequestError $e)
+      {
+        $this->addToAssertionCount(1);
+      }
+
+      $setFile->testSetFileAcceptsReadableLocalFile();
+
+      $setFile->teardown();
+    }
 }
