@@ -597,9 +597,16 @@ class CredentialProvider
         }
         $body = json_decode(isset($res['body']) ? (string) $res['body'] : '', true);
         $body = is_array($body) ? $body : array();
-        $oauthError = isset($body['error']) && is_string($body['error']) ? $body['error'] : 'exchange_error';
-        $err = new KeylessError("token exchange failed: $status $oauthError", $oauthError, $status,
-            isset($body['rzp_code']) ? $body['rzp_code'] : null, $status === 429 || $status >= 500);
+        // auth-service ExchangeError: {"error": <OAuth error>, "error_description": <generic text>};
+        // 400 invalid_request / invalid_dpop_proof / invalid_scope / unsupported_grant_type,
+        // 401 invalid_client, 503 temporarily_unavailable (retried with backoff).
+        $oauthError = isset($body['error']) && is_string($body['error']) && preg_match('/^[a-z_]{1,64}$/', $body['error'])
+            ? $body['error'] : 'exchange_error';
+        $desc = isset($body['error_description']) && is_string($body['error_description'])
+            ? substr($body['error_description'], 0, 200) : null;
+        $err = new KeylessError("token exchange failed: $status $oauthError" . ($desc !== null ? ": $desc" : ''),
+            $oauthError, $status, isset($body['rzp_code']) ? $body['rzp_code'] : null,
+            $status === 429 || $status >= 500, $oauthError, $desc);
         if ($status === 429) {
             $ra = self::header($res, 'retry-after');
             if ($ra !== null && is_numeric($ra) && $ra >= 0) {

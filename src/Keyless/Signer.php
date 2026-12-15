@@ -63,14 +63,73 @@ final class Signer
         return $url . '&' . $query;
     }
 
+    /**
+     * Reasons the gateway puts in error.reason of a DPoP refusal (Edge jwt-x
+     * dpop/constants.lua and dpop/response.lua). 401 unless noted.
+     */
+    const GATEWAY_REASONS = array(
+        'dpop_malformed', 'dpop_invalid_signature', 'dpop_htm_htu_mismatch', 'dpop_clock_skew',
+        'dpop_binding_mismatch', 'dpop_content_mismatch', 'dpop_replay', 'dpop_required',
+        'identity_suspended', 'ip_not_allowed',
+        'scope_not_allowed', // 403
+    );
+
+    /** @return array|null error object of a Razorpay error body ({"error": {...}}) */
+    private static function errorObject($response)
+    {
+        $b = json_decode((string) $response->body, true);
+        return is_array($b) && isset($b['error']) && is_array($b['error']) ? $b['error'] : null;
+    }
+
+    private static function responseHeader($response, $name)
+    {
+        return isset($response->headers[$name]) ? (string) $response->headers[$name] : '';
+    }
+
+    /** 401 whose error.reason is exactly dpop_clock_skew (never a substring match). */
     public static function clockSkewRejected($response)
     {
         if (!$response || (int) $response->status_code !== 401) {
             return false;
         }
-        $www = isset($response->headers['www-authenticate']) ? (string) $response->headers['www-authenticate'] : '';
-        return strpos($www, self::CLOCK_SKEW_REASON) !== false
-            || strpos((string) $response->body, self::CLOCK_SKEW_REASON) !== false;
+        $e = self::errorObject($response);
+        return $e !== null && isset($e['reason']) && $e['reason'] === self::CLOCK_SKEW_REASON;
+    }
+
+    /**
+     * Maps a DPoP refusal by the gateway to a KeylessError; null for anything
+     * else (ordinary API errors keep their usual exception classes).
+     *  - 401 / 403 with a DPoP reason in error.reason.
+     *  - 5xx answered by the DPoP check itself (WWW-Authenticate: DPoP ...), e.g.
+     *    503 when the replay store is down and a write has no Idempotency-Key, or
+     *    the client record is unreadable. Retryable, but never retried here: a
+     *    write is only safe to repeat with an Idempotency-Key.
+     *
+     * @return KeylessError|null
+     */
+    public static function gatewayError($response)
+    {
+        if (!$response) {
+            return null;
+        }
+        $status = (int) $response->status_code;
+        $e = self::errorObject($response);
+        if ($e === null) {
+            return null;
+        }
+        $code = isset($e['code']) && is_string($e['code']) ? $e['code'] : 'KEYLESS_ERROR';
+        $desc = isset($e['description']) && is_string($e['description']) ? $e['description'] : null;
+        $reason = isset($e['reason']) && is_string($e['reason']) ? $e['reason'] : null;
+        if (($status === 401 || $status === 403) && in_array($reason, self::GATEWAY_REASONS, true)) {
+            return new KeylessError("keyless request refused: $status $reason" . ($desc !== null ? ": $desc" : ''),
+                $code, $status, null, false, $reason, $desc);
+        }
+        $dpop = stripos(self::responseHeader($response, 'www-authenticate'), 'DPoP') === 0;
+        if ($status >= 500 && $dpop) {
+            return new KeylessError("keyless request failed: $status $code" . ($desc !== null ? ": $desc" : ''),
+                $code, $status, null, $status === 503, $status === 503 ? 'temporarily_unavailable' : 'server_error', $desc);
+        }
+        return null;
     }
 
     /**
@@ -78,6 +137,8 @@ final class Signer
      * One retry, for every method, when the API rejects the proof as stale
      * (401 dpop_clock_skew, rejected before any processing) and the Date header
      * moves the clock. Nothing else is retried, so a write is never replayed.
+     * A DPoP refusal by the gateway throws KeylessError (gatewayError()); on
+     * dpop_binding_mismatch the credential is dropped first.
      */
     public static function send(CredentialProvider $provider, $method, $url, $data, array $headers, array $options)
     {
@@ -96,8 +157,10 @@ final class Signer
         unset($options['auth']);
 
         $requests = class_exists('\WpOrg\Requests\Requests') ? '\WpOrg\Requests\Requests' : '\Requests';
-        $attempt = function () use ($provider, $method, $finalUrl, $body, $bodyBytes, $headers, $options, $requests) {
+        $last = null;
+        $attempt = function () use (&$last, $provider, $method, $finalUrl, $body, $bodyBytes, $headers, $options, $requests) {
             $cred = $provider->getCredential();
+            $last = $cred;
             $headers['Authorization'] = 'DPoP ' . $cred['accessToken'];
             $headers['DPoP'] = Dpop::createProof(array(
                 'key' => $cred['key'],
@@ -117,6 +180,14 @@ final class Signer
             if ($provider->adjustClock($date)) {
                 $response = $attempt();
             }
+        }
+        $err = self::gatewayError($response);
+        if ($err !== null) {
+            if ($err->getReason() === 'dpop_binding_mismatch') {
+                // The token and the key no longer belong together: never send this pair again.
+                $provider->invalidate($last['accessToken']);
+            }
+            throw $err;
         }
         return $response;
     }

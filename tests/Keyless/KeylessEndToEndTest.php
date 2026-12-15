@@ -4,6 +4,7 @@ namespace Razorpay\Tests\Keyless;
 
 use PHPUnit\Framework\TestCase;
 use Razorpay\Api\Api;
+use Razorpay\Api\Errors\KeylessError;
 use Razorpay\Api\Errors\ServerError;
 use Razorpay\Api\Keyless\CredentialProvider;
 use Razorpay\Api\Keyless\Dpop;
@@ -201,5 +202,51 @@ class KeylessEndToEndTest extends TestCase
     {
         $this->expectException(\InvalidArgumentException::class);
         $this->api(array('key' => 'key_dummy'));
+    }
+    public function testEdgeRefusalRaisesKeylessErrorWithReason()
+    {
+        $this->config(array('edge_refusal' => array(401, 'identity_suspended',
+            'The workload identity of this access token is not active')));
+        try {
+            $this->api()->order->all();
+            $this->fail('expected KeylessError');
+        } catch (KeylessError $e) {
+            $this->assertSame('identity_suspended', $e->getReason());
+            $this->assertSame(401, $e->getHttpStatusCode());
+            $this->assertFalse($e->isRetryable());
+        }
+    }
+
+    public function testReplayStoreDownFailsTheWriteOnceWithARetryableError()
+    {
+        $this->config(array('edge_replay_store_down' => true));
+        try {
+            $this->api()->order->create(array('amount' => 100, 'currency' => 'INR'));
+            $this->fail('expected KeylessError');
+        } catch (KeylessError $e) {
+            $this->assertSame(503, $e->getHttpStatusCode());
+            $this->assertSame('SERVER_ERROR', $e->getCode());
+            $this->assertTrue($e->isRetryable());
+            $this->assertStringContainsString('Idempotency-Key', $e->getDescription());
+        }
+        $posts = array_filter($this->log(), function ($e) {
+            return $e['method'] === 'POST' && $e['path'] !== '/v3/token';
+        });
+        $this->assertCount(1, $posts, 'a write is never replayed');
+    }
+
+    public function testBindingMismatchDropsTheCredential()
+    {
+        $this->config(array('edge_refusal' => array(401, 'dpop_binding_mismatch',
+            'The DPoP proof is not bound to this access token')));
+        try {
+            $this->api()->order->all();
+            $this->fail('expected KeylessError');
+        } catch (KeylessError $e) {
+            $this->assertSame('dpop_binding_mismatch', $e->getReason());
+        }
+        $this->config(array());
+        $this->api()->order->all();
+        $this->assertSame(array('/v3/token', '/v1/orders/', '/v3/token', '/v1/orders/'), array_column($this->log(), 'path'));
     }
 }

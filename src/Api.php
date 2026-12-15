@@ -45,10 +45,12 @@ class Api
      * signs every request with an in-memory sender key. See README.
      *
      * Options: clientId, mode ('test' | 'live'), scopes, source ('aws' or a
-     * callable returning the assertion), awsGetWebIdentityToken (callable, for
-     * source 'aws'), accountId, algorithm ('RS256' default | 'ES256'),
-     * contentHashes (bool, default false), cache (PSR-16, token only),
-     * apiUrl, exchangeUrl, timeout.
+     * callable returning the assertion), awsRegion, awsStsClient and
+     * awsGetWebIdentityToken (overrides for source 'aws'), accountId,
+     * algorithm ('RS256' default | 'ES256'), contentHashes (bool, default false),
+     * apcu (bool, default on when available), logger (PSR-3), warnWithoutApcu,
+     * cache (PSR-16, token only), apiUrl, exchangeUrl, timeout.
+     * DPoP refusals by the gateway throw Errors\KeylessError (see getReason()).
      *
      * @return static
      */

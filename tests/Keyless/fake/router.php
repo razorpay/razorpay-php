@@ -34,7 +34,7 @@ function respond($status, $payload, $now, array $extra = array())
     header('Content-Type: application/json');
     header('Date: ' . gmdate('D, d M Y H:i:s', $now) . ' GMT');
     foreach ($extra as $h) {
-        header($h);
+        header($h, true, $status); // PHP turns any response with WWW-Authenticate into a 401 otherwise
     }
     echo json_encode($payload);
     exit;
@@ -54,7 +54,8 @@ if ($path === '/v3/token') {
     $v = ReferenceVerifier::verify(array('method' => $method, 'url' => $url, 'body' => $body), $proof, array('now' => $now), $seen);
     $log['verdict'] = $v;
     if (!$v['ok']) {
-        respond(400, array('error' => 'invalid_dpop_proof', 'error_description' => $v['reason']), $now);
+        // auth-service ExchangeError: generic description, exact reason only in its logs
+        respond(400, array('error' => 'invalid_dpop_proof', 'error_description' => 'The DPoP proof is invalid.'), $now);
     }
     parse_str($body, $form);
     $log['form'] = array_diff_key($form, array('client_assertion' => 1));
@@ -63,7 +64,8 @@ if ($path === '/v3/token') {
         && in_array($form['mode'], array('test', 'live'), true)
         && $form['client_assertion'] === 'aws.' . Dpop::b64url($jkt) . '.sig'; // AWS tag rzp_jkt binds the assertion to the key
     if (!$okForm) {
-        respond(401, array('error' => 'invalid_client'), $now);
+        respond(401, array('error' => 'invalid_client', 'error_description' => 'Client authentication failed.'), $now,
+            array('WWW-Authenticate: DPoP error="invalid_client", algs="RS256 ES256"'));
     }
     $st['n']++;
     $token = Dpop::b64url('{"alg":"none"}') . '.' . Dpop::b64url(json_encode(array(
@@ -83,6 +85,21 @@ $token = substr($auth, 5);
 if (!isset($st['tokens'][$token])) {
     respond(401, array('error' => array('code' => 'BAD_REQUEST_ERROR', 'description' => 'unknown token')), $now);
 }
+// Edge jwt-x dpop/response.lua body (http-signature-auth error_body) and header
+function edge_refusal($status, $reason, $description, $now)
+{
+    respond($status, array('error' => array('code' => 'BAD_REQUEST_ERROR', 'description' => $description,
+        'source' => 'NA', 'step' => 'NA', 'reason' => $reason, 'metadata' => new stdClass())), $now,
+        array('WWW-Authenticate: DPoP algs="ES256 RS256"'));
+}
+if (!empty($cfg['edge_refusal'])) {
+    edge_refusal($cfg['edge_refusal'][0], $cfg['edge_refusal'][1], $cfg['edge_refusal'][2], $now);
+}
+if ($method === 'POST' && !empty($cfg['edge_replay_store_down'])) {
+    respond(503, array('error' => array('code' => 'SERVER_ERROR',
+        'description' => 'The service is temporarily unavailable. Retry with an Idempotency-Key header.')), $now,
+        array('WWW-Authenticate: DPoP algs="ES256 RS256"'));
+}
 $seen = $st['seen'];
 $v = ReferenceVerifier::verify(array('method' => $method, 'url' => $url, 'body' => $body), $proof, array(
     'now' => $now, 'accessToken' => $token, 'cnfJkt' => $st['tokens'][$token],
@@ -90,8 +107,7 @@ $v = ReferenceVerifier::verify(array('method' => $method, 'url' => $url, 'body' 
 $st['seen'] = $seen;
 $log['verdict'] = $v;
 if (!$v['ok']) {
-    respond(401, array('error' => array('code' => 'BAD_REQUEST_ERROR', 'description' => $v['reason'])), $now,
-        array('WWW-Authenticate: DPoP error="invalid_dpop_proof", error_description="' . $v['reason'] . '"'));
+    edge_refusal(401, $v['reason'], 'The DPoP proof was refused', $now);
 }
 if ($method === 'POST' && !empty($cfg['fail_post_status'])) {
     respond((int) $cfg['fail_post_status'], array('error' => array('code' => 'SERVER_ERROR', 'description' => 'boom')), $now);
