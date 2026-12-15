@@ -65,7 +65,7 @@ The resources can be accessed via the `$api` object. All the methods invocations
 No key secret: the SDK gets a short-lived AWS identity token, exchanges it at
 `POST https://auth.razorpay.com/v3/token` for a 5-15 minute DPoP-bound credential,
 renews it at about two-thirds of its lifetime, and signs each request with a sender
-key that lives only in memory (RS256, the only DPoP algorithm Razorpay accepts; generating the RSA-2048 key takes tens of ms, signing each request about 1 ms). Key material is never written to
+key that lives only in memory (RS256, the only DPoP algorithm Razorpay accepts; generating the RSA-2048 key takes tens of ms, signing each request about 1 ms; with APCu the key is shared by every worker, so it is generated once per host rather than once per worker). Key material is never written to
 disk and never logged.
 
 ```bash
