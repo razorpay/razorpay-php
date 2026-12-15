@@ -24,7 +24,11 @@ class ArrayLogger
  * after CredentialProvider::resetProcessState(): empty statics, as at the start
  * of every PHP-FPM request, with the same APCu segment.
  *
- * Run with APCu enabled for the CLI (tests/Keyless/docker/Dockerfile).
+ * Run with APCu enabled for the CLI (apc.enable_cli=1); skipped otherwise. For
+ * example, in any PHP CLI image with the docker-php-ext tooling:
+ *   pecl install apcu && docker-php-ext-enable apcu \
+ *     && echo 'apc.enable_cli=1' > /usr/local/etc/php/conf.d/zz-apcu.ini \
+ *     && vendor/bin/phpunit tests/Keyless
  */
 class ApcuSharedCacheTest extends TestCase
 {
