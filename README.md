@@ -60,6 +60,46 @@ The resources can be accessed via the `$api` object. All the methods invocations
     //Example
     $api->payment->fetch($paymentId);
 ```
+## Keyless API access (workload identity + DPoP, preview)
+
+No key secret: the SDK gets a short-lived AWS identity token, exchanges it at
+`POST https://auth.razorpay.com/v3/token` for a 5-15 minute DPoP-bound credential,
+renews it at about two-thirds of its lifetime, and signs each request with a sender
+key that lives only in memory (RS256 by default; never written to disk or cache).
+
+The SDK does not depend on `aws-sdk-php`; pass the STS call in. It is called with
+`Audience` `https://auth.razorpay.com`, `SigningAlgorithm` `RS256`, `DurationSeconds` 60
+and the tag `rzp_jkt=<sender key thumbprint>`.
+
+```php
+use Razorpay\Api\Api;
+
+$sts = new \Aws\Sts\StsClient(['region' => getenv('AWS_REGION'), 'version' => 'latest']); // regional STS endpoint
+
+$api = Api::withWorkloadIdentity([
+    'clientId' => '<client id>',
+    'mode' => 'test',
+    'scopes' => ['orders_create', 'orders_read'],
+    'source' => 'aws',
+    'awsGetWebIdentityToken' => function (array $params) use ($sts) {
+        return $sts->getWebIdentityToken($params)['WebIdentityToken'];
+    },
+]);
+$api->order->all(['count' => 10]);
+```
+
+The IAM role needs `sts:GetWebIdentityToken` and `sts:TagGetWebIdentityToken`, with outbound
+identity federation enabled for the account. Options: `accountId` (connected apps),
+`algorithm => 'ES256'`, `contentHashes => true` (adds `rzp_bh` / `rzp_qh` body and query hashes
+to each proof), `cache` (a PSR-16 cache for the access token only), `timeout`. `source` may also
+be a callable returning the assertion.
+
+PHP keeps the key and token in process memory. Under PHP-FPM / mod_php that lasts one request,
+so each request creates a key and exchanges once; long-running workers reuse both. A PSR-16
+entry is keyed by the key thumbprint, so a restarted process (new key) exchanges again.
+A request rejected with `dpop_clock_skew` is retried once with the server's clock; no other
+request is retried. `new Api($key, $secret)` behaves as before.
+
 ## Supported Resources
 - [Account](documents/account.md)
 - [Customer](documents/customer.md)
