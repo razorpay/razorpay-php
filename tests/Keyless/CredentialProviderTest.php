@@ -307,7 +307,7 @@ class CredentialProviderTest extends TestCase
             }
         }
         $this->expectException(\InvalidArgumentException::class);
-        TokenSources::aws(array());
+        TokenSources::aws(array('awsGetWebIdentityToken' => 42));
     }
 
     public function testAwsSourceHidesSdkErrors()

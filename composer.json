@@ -27,6 +27,10 @@
         "rmccue/requests": "^2.0",
         "ext-json": "*"
     },
+    "suggest": {
+        "aws/aws-sdk-php": "Keyless auth on AWS (Api::withWorkloadIdentity with source 'aws'): STS GetWebIdentityToken",
+        "ext-apcu": "Keyless auth under PHP-FPM / mod_php: shares the credential between workers instead of an exchange per request"
+    },
     "require-dev": {
         "raveren/kint": "1.*",
         "phpunit/phpunit": "^9"
