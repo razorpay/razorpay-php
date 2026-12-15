@@ -8,14 +8,22 @@ use Razorpay\Api\Errors\KeylessError;
  * Exchanges a workload assertion for a DPoP-bound temporary credential at
  * POST /v3/token, caches it, and renews it at about two-thirds of its lifetime.
  *
- * PHP is per-request, so state lives in two places:
- *  - process statics: one sender key per algorithm and the token cache. In a
- *    long-running worker these survive across jobs; under PHP-FPM / mod_php
- *    they last one request, so each request makes a new key and exchanges.
- *  - optional PSR-16 cache (option `cache`): the token entry only, keyed by
- *    mode/client/account/scopes/thumbprint. The private key is never written
- *    anywhere; a process that restarts has a new key (new thumbprint), so it
- *    can never pick up another process's entry and exchanges again.
+ * Where the credential (sender key + token) lives:
+ *  - APCu, when available (ApcuStore): one entry per (mode, client, account,
+ *    scopes, algorithm) shared by every worker of the PHP-FPM / mod_php pool,
+ *    key and token together; one worker renews at ~2/3 of the lifetime under
+ *    an APCu lock while the others keep using the current token. Process
+ *    statics keep a copy, so long-running workers (Swoole, RoadRunner, queue
+ *    workers) read APCu only when their copy needs renewing.
+ *  - otherwise process statics only: one sender key per algorithm and the
+ *    token cache. Fine for long-running workers; under PHP-FPM / mod_php they
+ *    last one request, so every request makes a new key and calls STS and the
+ *    exchange (two extra network calls). A one-time warning says so.
+ *  - optional PSR-16 cache (option `cache`, process-statics mode only): the
+ *    token entry only, keyed by thumbprint. The private key never goes there,
+ *    so a token from it is used only when its jkt and its cnf.jkt are this
+ *    process's key.
+ * Key material is never written to disk and never logged.
  */
 class CredentialProvider
 {
@@ -33,6 +41,9 @@ class CredentialProvider
 
     /** @var array cache key => entry */
     private static $tokens = array();
+
+    /** @var bool the no-APCu warning was given (process statics: under FPM, per request) */
+    private static $warned = false;
 
     private $clientId;
     private $mode;
@@ -52,12 +63,20 @@ class CredentialProvider
     private $maxBackoffMs;
     private $maxKeyAgeMs;
     private $clockOffsetMs = 0;
+    /** @var ApcuStore|null */
+    private $apcu;
+    private $lockWaitMs;
+    private $logger;
+    private $warnWithoutApcu;
+    private $apcuDisabled;
 
     /**
      * clientId, mode ('test' | 'live'), scopes, accountId (connected apps only),
      * tokenSource: callable(['jkt' => thumbprint]) -> assertion.
      * Tunables (tests inject them): exchangeUrl, httpClient, algorithm, contentHashes, cache,
      * now (ms), sleep (ms), random, maxAttempts, baseBackoffMs, maxBackoffMs, maxKeyAgeMs, timeout.
+     * apcu (bool, default: on when available), lockTtlMs (30000), lockWaitMs (3000),
+     * logger (PSR-3, optional), warnWithoutApcu (bool, default: true except on the CLI).
      */
     public function __construct(array $opts)
     {
@@ -100,6 +119,21 @@ class CredentialProvider
         $this->baseBackoffMs = isset($opts['baseBackoffMs']) ? (int) $opts['baseBackoffMs'] : 200;
         $this->maxBackoffMs = isset($opts['maxBackoffMs']) ? (int) $opts['maxBackoffMs'] : 5000;
         $this->maxKeyAgeMs = isset($opts['maxKeyAgeMs']) ? (int) $opts['maxKeyAgeMs'] : self::DAY_MS;
+        $this->lockWaitMs = isset($opts['lockWaitMs']) ? (int) $opts['lockWaitMs'] : 3000;
+        $this->logger = isset($opts['logger']) && is_object($opts['logger']) ? $opts['logger'] : null;
+        // Default: warn under PHP-FPM / mod_php only; CLI workers are long-running, process memory suits them.
+        $this->warnWithoutApcu = isset($opts['warnWithoutApcu']) ? (bool) $opts['warnWithoutApcu'] : PHP_SAPI !== 'cli';
+        $useApcu = !isset($opts['apcu']) || $opts['apcu'] !== false;
+        $this->apcuDisabled = !$useApcu;
+        if ($useApcu && ApcuStore::available()) {
+            $this->apcu = new ApcuStore($this->now, isset($opts['lockTtlMs']) ? (int) $opts['lockTtlMs'] : 30000);
+        }
+    }
+
+    /** @return bool true when credentials are shared through APCu */
+    public function usesApcu()
+    {
+        return $this->apcu !== null;
     }
 
     public static function normaliseScopes($scopes)
@@ -120,13 +154,14 @@ class CredentialProvider
         return $out;
     }
 
-    /** @internal tests only: forget process-level keys and tokens (simulates a new process). */
+    /** @internal tests only: forget process-level keys and tokens (simulates a new process / request). */
     public static function resetProcessState($keepKeys = false)
     {
         if (!$keepKeys) {
             self::$keys = array();
         }
         self::$tokens = array();
+        self::$warned = false;
     }
 
     public function contentHashes()
@@ -190,10 +225,13 @@ class CredentialProvider
     /** @return array ['accessToken', 'key' => SenderKey, 'expiresAt', ...] usable now. */
     public function getCredential()
     {
+        if ($this->apcu !== null) {
+            return $this->getSharedCredential();
+        }
         $key = $this->senderKey();
         $k = $this->cacheKey($key);
         $t = $this->nowMs();
-        $entry = isset(self::$tokens[$k]) ? self::$tokens[$k] : $this->loadShared($k);
+        $entry = isset(self::$tokens[$k]) ? self::$tokens[$k] : $this->loadShared($k, $key);
         if ($entry !== null && $t < $entry['renewAt']) {
             return $entry + array('key' => $key);
         }
@@ -211,8 +249,198 @@ class CredentialProvider
             return $entry + array('key' => $key);
         }
         unset(self::$tokens[$k]);
+        $this->warnWithoutApcuOnce();
         return $this->renew($k, $key);
     }
+
+    /**
+     * Forgets a credential the API refused as not bound to its key
+     * (dpop_binding_mismatch), here and in APCu, so the next call exchanges.
+     */
+    public function invalidate($accessToken)
+    {
+        foreach (self::$tokens as $k => $e) {
+            if (hash_equals((string) $e['accessToken'], (string) $accessToken)) {
+                unset(self::$tokens[$k]);
+            }
+        }
+        if ($this->apcu !== null) {
+            $this->apcu->deleteIfToken($this->apcuKey(), $accessToken);
+        }
+    }
+
+    private function warnWithoutApcuOnce()
+    {
+        if (self::$warned || !$this->warnWithoutApcu) {
+            return;
+        }
+        self::$warned = true;
+        $msg = 'Razorpay keyless: no shared credential cache (' . ($this->apcuDisabled ? 'apcu option is false' : ApcuStore::whyNotAvailable()) . '). '
+            . 'Each PHP-FPM / mod_php request will create a sender key and call AWS STS and the token exchange '
+            . 'before the API call. Install and enable APCu (pecl install apcu) to share credentials between workers. '
+            . 'Set warnWithoutApcu => false to silence.';
+        if ($this->logger !== null && method_exists($this->logger, 'warning')) {
+            $this->logger->warning($msg);
+        } else {
+            error_log($msg);
+        }
+    }
+
+    // ---- APCu (host-wide) path -------------------------------------------
+
+    /** Everything that decides which credential may be used, except the key (the entry carries it). */
+    private function apcuKey()
+    {
+        return ApcuStore::entryKey(Dpop::json(array($this->mode, $this->clientId, $this->accountId, $this->scopes, $this->algorithm)));
+    }
+
+    private function getSharedCredential()
+    {
+        $k = $this->apcuKey();
+        $t = $this->nowMs();
+        $local = isset(self::$tokens[$k]) ? self::$tokens[$k] : null;
+        if ($local !== null && $t < $local['renewAt']) {
+            return $local;
+        }
+        // Another worker may have renewed already.
+        $entry = $this->adoptShared($k, $local);
+        if ($entry === null && $local !== null && $t < $local['expiresAt']) {
+            $entry = $local; // APCu entry evicted; this process still holds a valid one
+        }
+        if ($entry !== null && $t < $entry['renewAt']) {
+            return $entry;
+        }
+        if ($entry !== null && $t < $entry['expiresAt']) {
+            // Renewal window: one worker renews, the others keep using the current token.
+            if ($this->apcu->lock($k)) {
+                try {
+                    return $this->renewShared($k, $entry);
+                } catch (KeylessError $e) {
+                    // Keep the lock through a backoff so no worker hammers a failing exchange.
+                    $this->apcu->holdUntil($k, $this->nowMs() + max(1000, $this->backoff(3)));
+                }
+            }
+            return $entry;
+        }
+        // Nothing usable: a token is needed now.
+        unset(self::$tokens[$k]);
+        if (!$this->apcu->lock($k)) {
+            $entry = $this->waitForShared($k);
+            if ($entry !== null) {
+                return $entry;
+            }
+            // The holder is slow or gone: exchange without the lock rather than fail.
+            return $this->renewShared($k, null, false);
+        }
+        try {
+            return $this->renewShared($k, null);
+        } catch (KeylessError $e) {
+            $this->apcu->unlock($k);
+            throw $e;
+        }
+    }
+
+    private function waitForShared($k)
+    {
+        $deadline = $this->nowMs() + $this->lockWaitMs;
+        do {
+            call_user_func($this->sleep, 25);
+            $entry = $this->adoptShared($k, null);
+            if ($entry !== null) {
+                return $entry;
+            }
+        } while ($this->nowMs() < $deadline);
+        return null;
+    }
+
+    /**
+     * Reads the APCu entry, rebuilds its key and checks key and token belong
+     * together. Returns an unexpired credential or null.
+     */
+    private function adoptShared($k, $local)
+    {
+        $v = $this->apcu->fetch($k);
+        if ($v === null) {
+            return null;
+        }
+        if (!isset($v['alg'], $v['pem'], $v['jkt'], $v['keyBornAt'], $v['accessToken'], $v['expiresAt'], $v['renewAt'])
+            || $v['alg'] !== $this->algorithm || $this->nowMs() >= $v['expiresAt']) {
+            return null;
+        }
+        if ($local !== null && $local['accessToken'] === $v['accessToken']) {
+            return $local; // same credential, key already loaded
+        }
+        try {
+            $key = ($local !== null && $local['jkt'] === $v['jkt'])
+                ? $local['key'] : SenderKey::fromSharedMemory($v['alg'], $v['pem']);
+        } catch (\Exception $e) {
+            $key = null;
+        }
+        if ($key === null || $key->getThumbprint() !== $v['jkt'] || !$this->tokenBoundTo($v['accessToken'], $v['jkt'])) {
+            $this->apcu->delete($k); // never use a token with a key it is not bound to
+            return null;
+        }
+        $entry = array(
+            'accessToken' => $v['accessToken'],
+            'jkt' => $v['jkt'],
+            'scope' => isset($v['scope']) ? $v['scope'] : null,
+            'accountId' => isset($v['accountId']) ? $v['accountId'] : $this->accountId,
+            'obtainedAt' => isset($v['obtainedAt']) ? $v['obtainedAt'] : 0,
+            'expiresAt' => $v['expiresAt'],
+            'renewAt' => $v['renewAt'],
+            'keyBornAt' => $v['keyBornAt'],
+            'nextAttemptAt' => 0,
+            'failures' => 0,
+            'key' => $key,
+        );
+        self::$tokens[$k] = $entry;
+        return $entry;
+    }
+
+    /** cnf.jkt of a JWT access token must be $jkt; an opaque token is checked by the entry's jkt alone. */
+    private function tokenBoundTo($accessToken, $jkt)
+    {
+        $claims = self::decodeJwtPayload($accessToken);
+        if ($claims === null || !isset($claims['cnf']['jkt'])) {
+            return true;
+        }
+        return $claims['cnf']['jkt'] === $jkt;
+    }
+
+    /** Exchanges with the current key (a new one when there is none or it is too old) and publishes key + token. */
+    private function renewShared($k, $current, $holdsLock = true)
+    {
+        $t = $this->nowMs();
+        if ($current !== null && $t - $current['keyBornAt'] < $this->maxKeyAgeMs) {
+            $key = $current['key'];
+            $bornAt = $current['keyBornAt'];
+        } else {
+            $key = new SenderKey($this->algorithm);
+            $bornAt = $t;
+        }
+        $entry = $this->exchangeWithRetry($key);
+        $entry['keyBornAt'] = $bornAt;
+        $this->apcu->store($k, array(
+            'alg' => $key->getAlg(),
+            'pem' => $key->exportForSharedMemory(),
+            'jkt' => $key->getThumbprint(),
+            'keyBornAt' => $bornAt,
+            'accessToken' => $entry['accessToken'],
+            'scope' => $entry['scope'],
+            'accountId' => $entry['accountId'],
+            'obtainedAt' => $entry['obtainedAt'],
+            'expiresAt' => $entry['expiresAt'],
+            'renewAt' => $entry['renewAt'],
+        ));
+        if ($holdsLock) {
+            $this->apcu->unlock($k);
+        }
+        $entry['key'] = $key;
+        self::$tokens[$k] = $entry;
+        return $entry;
+    }
+
+    // ---- process-statics path ---------------------------------------------
 
     private function renew($k, SenderKey $key)
     {
@@ -227,7 +455,7 @@ class CredentialProvider
         return self::CACHE_PREFIX . hash('sha256', $k);
     }
 
-    private function loadShared($k)
+    private function loadShared($k, SenderKey $key)
     {
         if ($this->cache === null) {
             return null;
@@ -238,6 +466,10 @@ class CredentialProvider
             return null; // a cache outage must not break requests
         }
         if (!is_array($v) || !isset($v['accessToken'], $v['expiresAt'], $v['renewAt'], $v['jkt'])) {
+            return null;
+        }
+        // The cache holds tokens only: one is usable only with the key it is bound to.
+        if ($v['jkt'] !== $key->getThumbprint() || !$this->tokenBoundTo($v['accessToken'], $v['jkt'])) {
             return null;
         }
         $v['nextAttemptAt'] = 0;

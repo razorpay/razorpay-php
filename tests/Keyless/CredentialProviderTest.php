@@ -86,6 +86,7 @@ class CredentialProviderTest extends TestCase
             'clientId' => 'client_a',
             'mode' => 'test',
             'scopes' => array('orders_read'),
+            'apcu' => false, // process-memory path; ApcuStoreTest covers APCu
             'tokenSource' => TokenSources::aws(array('awsGetWebIdentityToken' => function (array $p) {
                 $this->assertions[] = $p;
                 return array('WebIdentityToken' => 'aws.' . Dpop::b64url($p['Tags'][0]['Value']) . '.sig');

@@ -56,6 +56,9 @@ class KeylessEndToEndTest extends TestCase
     protected function setUp(): void
     {
         CredentialProvider::resetProcessState();
+        if (function_exists('apcu_clear_cache')) {
+            apcu_clear_cache();
+        }
         foreach (array('state.json', 'log.jsonl', 'config.json') as $f) {
             @unlink(self::$dir . '/' . $f);
         }
