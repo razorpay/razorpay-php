@@ -10,6 +10,12 @@ class Utility
     {
         $actualSignature = $attributes['razorpay_signature'];
 
+        if (isset($attributes['razorpay_payment_id']) === false)
+        {
+            throw new Errors\SignatureVerificationError(
+                'razorpay_payment_id must be present.');
+        }
+
         $paymentId = $attributes['razorpay_payment_id'];
 
         if (isset($attributes['razorpay_order_id']) === true)
