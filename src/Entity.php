@@ -167,9 +167,15 @@ class Entity extends Resource implements ArrayableInterface
     public function fill($data)
     {
         $attributes = array();
-        
-     if(is_array($data))
-     {   
+
+        if(!is_array($data))
+        {
+            throw new Errors\BadRequestError(
+                'Data must be an array.',
+                Errors\ErrorCode::BAD_REQUEST_ERROR,
+                400);
+        }
+
         foreach ($data as $key => $value)
         {
             if (is_array($value))
@@ -199,7 +205,6 @@ class Entity extends Resource implements ArrayableInterface
 
             $attributes[$key] = $value;
         }
-      }
         $this->attributes = $attributes;
     }
 
