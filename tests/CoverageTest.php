@@ -355,6 +355,26 @@ class CoverageTest extends TestCase
         $this->addToAssertionCount(1);
       }
 
+      try
+      {
+        $setFile->testSetFileRejectsNonStringPath();
+        $this->fail('setFile accepted a non-string path');
+      }
+      catch (\Razorpay\Api\Errors\BadRequestError $e)
+      {
+        $this->addToAssertionCount(1);
+      }
+
+      try
+      {
+        $setFile->testSetFileRejectsNullByteInPath();
+        $this->fail('setFile accepted a path with NUL byte');
+      }
+      catch (\Razorpay\Api\Errors\BadRequestError $e)
+      {
+        $this->addToAssertionCount(1);
+      }
+
       $setFile->testSetFileAcceptsReadableLocalFile();
 
       $setFile->teardown();

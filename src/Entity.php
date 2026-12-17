@@ -168,6 +168,12 @@ class Entity extends Resource implements ArrayableInterface
     {
         $attributes = array();
 
+        if ($data === null)
+        {
+            $this->attributes = $attributes;
+            return;
+        }
+
         if(!is_array($data))
         {
             throw new Errors\BadRequestError(
