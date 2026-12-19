@@ -65,6 +65,13 @@ class Request
         
         $headers = $this->getRequestHeaders();
 
+        if ($this->authType != self::$OAUTH && Api::getKeyless() !== null) {
+          $response = Keyless\Signer::send(Api::getKeyless(), $method, $url, $data, $headers, $options);
+          $this->checkErrors($response);
+
+          return json_decode($response->body, true);
+        }
+
         if(!Api::getToken()){
           $options['auth'] = array(Api::getKey(), Api::getSecret());
         }
