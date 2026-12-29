@@ -314,6 +314,40 @@ class CoverageTest extends TestCase
     }
 
     /**
+     * @covers \Razorpay\Api\Utility::verifyPaymentSignature
+     * @covers \Razorpay\Api\Errors\SignatureVerificationError
+     */
+    public function testPaymentSignatureMissingFields()
+    {
+      $utility = new UtilityTest('testVerifyPaymentSignatureRejectsMissingSignature');
+      $utility->setup();
+
+      $cases = array(
+        'testVerifyPaymentSignatureRejectsMissingSignature' => 'razorpay_signature',
+        'testVerifyPaymentSignatureRejectsPaymentLinkWithoutStatus' => 'razorpay_payment_link_status',
+      );
+
+      foreach ($cases as $method => $field)
+      {
+        try
+        {
+          $utility->{$method}();
+          $this->fail('Verification passed without ' . $field);
+        }
+        catch (\Razorpay\Api\Errors\SignatureVerificationError $e)
+        {
+          $this->addToAssertionCount(1);
+        }
+      }
+
+      // reference_id is optional on a Payment Link, so a callback without one
+      // must verify against the payload signed with an empty value.
+      $utility->testVerifyPaymentSignatureAcceptsPaymentLinkWithoutReferenceId();
+
+      $utility->testVerifyPaymentSignatureAcceptsCompletePaymentLinkCallback();
+    }
+
+    /**
      * @covers \Razorpay\Api\Entity::setFile
      * @covers \Razorpay\Api\Errors\BadRequestError
      */
