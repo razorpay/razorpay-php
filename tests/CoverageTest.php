@@ -324,7 +324,6 @@ class CoverageTest extends TestCase
 
       $cases = array(
         'testVerifyPaymentSignatureRejectsMissingSignature' => 'razorpay_signature',
-        'testVerifyPaymentSignatureRejectsPaymentLinkWithoutReferenceId' => 'razorpay_payment_link_reference_id',
         'testVerifyPaymentSignatureRejectsPaymentLinkWithoutStatus' => 'razorpay_payment_link_status',
       );
 
@@ -340,6 +339,10 @@ class CoverageTest extends TestCase
           $this->addToAssertionCount(1);
         }
       }
+
+      // reference_id is optional on a Payment Link, so a callback without one
+      // must verify against the payload signed with an empty value.
+      $utility->testVerifyPaymentSignatureAcceptsPaymentLinkWithoutReferenceId();
 
       $utility->testVerifyPaymentSignatureAcceptsCompletePaymentLinkCallback();
     }
