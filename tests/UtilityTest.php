@@ -2,6 +2,7 @@
 
 namespace Razorpay\Tests;
 
+use Razorpay\Api\Api;
 use Razorpay\Api\Errors\SignatureVerificationError;
 use Razorpay\Api\Utility;
 
@@ -75,5 +76,80 @@ class UtilityTest extends TestCase
         $this->expectException(SignatureVerificationError::class);
 
         (new Utility())->verifySignature($payload, str_repeat('a', 64), 'test_secret_value');
+    }
+    /**
+     * A callback without a signature used to reach the HMAC comparison with a
+     * null signature, which is an "Undefined array key" warning on PHP 8. It
+     * must fail with the exception the method already uses for its other
+     * missing fields.
+     */
+    public function testVerifyPaymentSignatureRejectsMissingSignature()
+    {
+        $this->expectException(SignatureVerificationError::class);
+
+        (new Utility())->verifyPaymentSignature(array(
+            'razorpay_payment_id' => 'pay_ABC123',
+            'razorpay_order_id'   => 'order_ABC123',
+        ));
+    }
+
+    /**
+     * The payment-link branch builds its payload from two more fields. Reading
+     * them unchecked hashed two empty strings, so a callback missing one failed
+     * as a signature mismatch instead of naming the missing field.
+     */
+    public function testVerifyPaymentSignatureRejectsPaymentLinkWithoutReferenceId()
+    {
+        $this->expectException(SignatureVerificationError::class);
+
+        (new Utility())->verifyPaymentSignature(array(
+            'razorpay_payment_id'          => 'pay_ABC123',
+            'razorpay_payment_link_id'     => 'plink_ABC123',
+            'razorpay_payment_link_status' => 'paid',
+            'razorpay_signature'           => str_repeat('a', 64),
+        ));
+    }
+
+    public function testVerifyPaymentSignatureRejectsPaymentLinkWithoutStatus()
+    {
+        $this->expectException(SignatureVerificationError::class);
+
+        (new Utility())->verifyPaymentSignature(array(
+            'razorpay_payment_id'                  => 'pay_ABC123',
+            'razorpay_payment_link_id'             => 'plink_ABC123',
+            'razorpay_payment_link_reference_id'   => 'REF-1',
+            'razorpay_signature'                   => str_repeat('a', 64),
+        ));
+    }
+
+    /**
+     * Pins that a complete payment-link callback still verifies, so the guards
+     * do not change the payload the method hashes.
+     */
+    public function testVerifyPaymentSignatureAcceptsCompletePaymentLinkCallback()
+    {
+        $secret = 'test_secret_value';
+
+        // verifyPaymentSignature reads the secret from static Api state.
+        new Api('test_key_id', $secret);
+
+        $attributes = array(
+            'razorpay_payment_id'                => 'pay_ABC123',
+            'razorpay_payment_link_id'           => 'plink_ABC123',
+            'razorpay_payment_link_reference_id' => 'REF-1',
+            'razorpay_payment_link_status'       => 'paid',
+        );
+
+        $payload = $attributes['razorpay_payment_link_id'] . '|'
+            . $attributes['razorpay_payment_link_reference_id'] . '|'
+            . $attributes['razorpay_payment_link_status'] . '|'
+            . $attributes['razorpay_payment_id'];
+
+        $attributes['razorpay_signature'] = hash_hmac(Utility::SHA256, $payload, $secret);
+
+        $this->assertNull((new Utility())->verifyPaymentSignature($attributes));
+
+        // Leave the static credentials as the rest of the suite expects them.
+        new Api(getenv('RAZORPAY_API_KEY') ?: '', getenv('RAZORPAY_API_SECRET') ?: '');
     }
 }

@@ -8,6 +8,12 @@ class Utility
 
     public function verifyPaymentSignature($attributes)
     {
+        if (isset($attributes['razorpay_signature']) === false)
+        {
+            throw new Errors\SignatureVerificationError(
+                'razorpay_signature must be present.');
+        }
+
         $actualSignature = $attributes['razorpay_signature'];
 
         if (isset($attributes['razorpay_payment_id']) === false)
@@ -32,6 +38,16 @@ class Utility
         }
         else if (isset($attributes['razorpay_payment_link_id']) === true)
         {
+            // Both fields are part of the payload, so a callback without one
+            // cannot be verified. Reading them unchecked hashed empty strings
+            // and reported the result as a signature mismatch.
+            if ((isset($attributes['razorpay_payment_link_reference_id']) === false) ||
+                (isset($attributes['razorpay_payment_link_status']) === false))
+            {
+                throw new Errors\SignatureVerificationError(
+                    'razorpay_payment_link_reference_id and razorpay_payment_link_status must be present when razorpay_payment_link_id is present.');
+            }
+
             $paymentLinkId     = $attributes['razorpay_payment_link_id'];
 
             $paymentLinkRefId  = $attributes['razorpay_payment_link_reference_id'];
