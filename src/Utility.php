@@ -38,19 +38,21 @@ class Utility
         }
         else if (isset($attributes['razorpay_payment_link_id']) === true)
         {
-            // Both fields are part of the payload, so a callback without one
-            // cannot be verified. Reading them unchecked hashed empty strings
+            // The status is always part of the payload, so a callback without
+            // it cannot be verified. Reading it unchecked hashed an empty value
             // and reported the result as a signature mismatch.
-            if ((isset($attributes['razorpay_payment_link_reference_id']) === false) ||
-                (isset($attributes['razorpay_payment_link_status']) === false))
+            if (isset($attributes['razorpay_payment_link_status']) === false)
             {
                 throw new Errors\SignatureVerificationError(
-                    'razorpay_payment_link_reference_id and razorpay_payment_link_status must be present when razorpay_payment_link_id is present.');
+                    'razorpay_payment_link_status must be present when razorpay_payment_link_id is present.');
             }
 
             $paymentLinkId     = $attributes['razorpay_payment_link_id'];
 
-            $paymentLinkRefId  = $attributes['razorpay_payment_link_reference_id'];
+            // reference_id is optional when the Payment Link was created
+            // without one. The API signs an empty value in that position, so a
+            // missing field is hashed as an empty string, not rejected.
+            $paymentLinkRefId  = $attributes['razorpay_payment_link_reference_id'] ?? '';
 
             $paymentLinkStatus = $attributes['razorpay_payment_link_status'];
 

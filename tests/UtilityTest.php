@@ -94,20 +94,33 @@ class UtilityTest extends TestCase
     }
 
     /**
-     * The payment-link branch builds its payload from two more fields. Reading
-     * them unchecked hashed two empty strings, so a callback missing one failed
-     * as a signature mismatch instead of naming the missing field.
+     * reference_id is optional on a Payment Link, so a callback for a link
+     * created without one is valid: the API signs an empty value in that
+     * position. The callback must verify against that payload rather than be
+     * rejected for the missing field.
      */
-    public function testVerifyPaymentSignatureRejectsPaymentLinkWithoutReferenceId()
+    public function testVerifyPaymentSignatureAcceptsPaymentLinkWithoutReferenceId()
     {
-        $this->expectException(SignatureVerificationError::class);
+        $secret = 'test_secret_value';
 
-        (new Utility())->verifyPaymentSignature(array(
+        new Api('test_key_id', $secret);
+
+        $attributes = array(
             'razorpay_payment_id'          => 'pay_ABC123',
             'razorpay_payment_link_id'     => 'plink_ABC123',
             'razorpay_payment_link_status' => 'paid',
-            'razorpay_signature'           => str_repeat('a', 64),
-        ));
+        );
+
+        $payload = $attributes['razorpay_payment_link_id'] . '|'
+            . '|'
+            . $attributes['razorpay_payment_link_status'] . '|'
+            . $attributes['razorpay_payment_id'];
+
+        $attributes['razorpay_signature'] = hash_hmac(Utility::SHA256, $payload, $secret);
+
+        $this->assertNull((new Utility())->verifyPaymentSignature($attributes));
+
+        new Api(getenv('RAZORPAY_API_KEY') ?: '', getenv('RAZORPAY_API_SECRET') ?: '');
     }
 
     public function testVerifyPaymentSignatureRejectsPaymentLinkWithoutStatus()
